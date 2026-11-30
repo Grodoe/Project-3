@@ -86,6 +86,7 @@ class Receiver:
         seg = self.buf.getNext()
         if seg is None:
             return None
+        segment.traceDeliver(seg.seqNum, seg.length)
         return seg.payload
 
     def sendAck(self, index):

@@ -104,7 +104,7 @@ class Sender:
         return base + ((ackNum - segment.mask(base)) % segment.space())
 
     def _onAck(self, seg):
-        idx = self._ackIndex(seg.ackNum)
+        idx = self._ackIndex(seg.ackNum)    
         with self.lock:
             self.lastHeard = time.monotonic()
             self.rcvWin = seg.rcvWin
