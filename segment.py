@@ -115,7 +115,7 @@ class RDTSegment:
         """
         if checksum(data) != 0:
             return "checksum"
-        if len(data) < HEADER_LEN:
+        if (len(data) != (((data[14]<<8)) + data[15])+ HEADER_LEN):
             return "length"
         if (data[8] & FLAG_RESERVED) != 0:
             return "flags"
@@ -397,17 +397,22 @@ class RdtBuffer:
         which is why one call can free several slots and wake an application
         thread that has been blocked in putNext.
         """
-        with self.cv:
-            while(self.base <= index):
-                segment = self.get(self.base)
-                if(segment == None):
-                    break
 
-                segment.acked = True
-                segment.deadline = None
-                self.base+=1
-                self.cv.notify_all()
         
+        
+        with self.cv:
+            if(index < self.base or index >= self.next):
+                return False
+            segment = self.slots[self.base % self.size]
+            if(segment == None):
+                return False
+            
+            segment.acked = True
+            segment.deadline = None
+            self.base+=1    
+            self.cv.notify_all()
+
+        return True
 
 # ============================================================================
 # GIVEN - do not modify anything below this line.

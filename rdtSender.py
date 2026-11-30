@@ -115,7 +115,9 @@ class Sender:
         if not (self.buf.base <= idx < self.buf.next):
             return                          # duplicate or stale ACK
         if self.protocol == "gbn":
-            self.buf.markAcked(idx)         # cumulative: base slides past idx
+            org_base = self.buf.base
+            for i in range(org_base, idx+1):
+                self.buf.markAcked(i)         # cumulative: base slides past idx
             with self.lock:
                 # Restart the single timer for whatever is still outstanding.
                 if self.buf.outstanding() == 0:
@@ -201,7 +203,15 @@ class Sender:
         # If the network thread already gave up -> refuse new data so main() stops sending.
         if self.failed:
             return False
-
+        # If the system thinks no more segments are going to be sent stop to avoid logic
+        # within the RDTSegment and RDTBuffer classes breaking
+        if self.buf.closed:
+            return False
+        
+        # Blocking untill there is room in the window
+        # has_room = self.buf.cv.wait_for(lambda: self.buf.next - self.buf.base < self._win())
+        
+        
         # nextIdx is the logical index of this segment. It counts up forever
         # and never wraps. mask() reduces it into the sequence-number space
         idx = self.nextIdx
