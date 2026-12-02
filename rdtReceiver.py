@@ -126,7 +126,7 @@ class Receiver:
                 continue
 
             expected =  self.buf.firstEmpty()
-            if seg.seqNum == segment.mask(expected):
+            if seg.seqNum == segment.mask(expected) and r_win > 0:
                 self.buf.putSeqNum(seg,expected)
                 self.sendAck(expected)
             elif expected > 0:
