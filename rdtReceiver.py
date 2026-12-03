@@ -20,6 +20,11 @@ import config
 import segment
 from segment import RDTSegment, RdtBuffer
 
+# TIME_WAIT: how long to hang around after the last FIN in case our FIN|ACK got
+# lost and the sender asks again. 10 RTOs (1.5 s) covers several lost FIN|ACKs
+# in a row and still stays under a couple of seconds.
+LINGER = min(2.0, 10 * config.RTO_INIT)
+
 
 class Receiver:
     """One direction of a connection, from the channel into the application.
@@ -56,6 +61,8 @@ class Receiver:
         self.buf = RdtBuffer(config.RCV_BUF)
         self.win = config.WINDOW
         self.thread = None
+        self.finIdx = None      # index the FIN took, None until it arrives
+        self.lastFin = None     # when we last answered a FIN, for the linger
     def start(self):
         """Start the network thread.
 
@@ -85,6 +92,11 @@ class Receiver:
         """
         seg = self.buf.getNext()
         if seg is None:
+            return None
+        # The FIN sits in the buffer after the last data segment, so reaching it
+        # means everything before it has already been handed over
+        if seg.isFin:
+            self.buf.close()
             return None
         segment.traceDeliver(seg.seqNum, seg.length)
         return seg.payload
@@ -125,6 +137,10 @@ class Receiver:
             if seg.isAck:
                 continue
 
+            if seg.isFin:
+                self.handleFin(seg)
+                continue
+
             expected =  self.buf.firstEmpty()
             if seg.seqNum == segment.mask(expected) and r_win > 0:
                 self.buf.putSeqNum(seg,expected)
@@ -145,7 +161,52 @@ class Receiver:
         left to answer. Wait a bounded time, answer any further FIN, and only
         then return.
         """
-        raise NotImplementedError
+        if self.finIdx is None:
+            return False
+
+        # Linger until a full LINGER has gone by with no FIN. The network thread
+        # keeps answering repeats and pushes lastFin forward each time.
+        while True:
+            left = self.lastFin + LINGER - time.monotonic()
+            if left <= 0:
+                return True
+            time.sleep(min(left, 0.05))
+
+    def sendFinAck(self, finSeq):
+        with self.buf.cv:
+            r_base = self.buf.base
+            r_next = self.buf.firstEmpty()
+            r_win = self.buf.freeSlots()
+
+        finAck = RDTSegment(
+            seqNum=0,
+            ackNum=finSeq,
+            flags=segment.FLAG_FIN | segment.FLAG_ACK,
+            rcvWin=r_win,
+            payload=b""
+        )
+        self.sock.sendto(finAck.pack(), self.channelAddr)
+        segment.traceSend(finAck, r_base, r_next, r_win)
+
+    def handleFin(self, seg):
+        # Already got the FIN, so our FIN|ACK must have been lost. Answer again.
+        if self.finIdx is not None:
+            if seg.seqNum == segment.mask(self.finIdx):
+                self.lastFin = time.monotonic()
+                self.sendFinAck(seg.seqNum)
+            return
+
+        # Only take the FIN once every data segment before it is in. It goes in
+        # the buffer like data so receive() hits it after the last payload.
+        expected = self.buf.firstEmpty()
+        if seg.seqNum == segment.mask(expected) and self.buf.freeSlots() > 0:
+            self.finIdx = expected
+            self.lastFin = time.monotonic()
+            self.buf.putSeqNum(seg, expected)
+            self.sendFinAck(seg.seqNum)
+        elif expected > 0:
+            # Missing data (or no room) -> same as any out of order segment
+            self.sendAck(expected - 1)
 
 
 # ============================================================================

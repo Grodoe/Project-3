@@ -18,6 +18,10 @@ import config
 import segment
 from segment import RDTSegment, RdtBuffer
 
+# If something is outstanding and the receiver has said nothing for this many
+# timeouts in a row, assume it is gone and give up. 20 tries is 3 s at 150 ms.
+MAX_TRIES = 20
+
 
 class Sender:
     """One direction of a connection, from the application into the channel.
@@ -136,6 +140,18 @@ class Sender:
 
     def _checkTimers(self):
         now = time.monotonic()
+
+        # Receiver gone quiet? Give up instead of retransmitting forever.
+        # Closing the buffer wakes send()/close() so they can return False.
+        gaveUp = False
+        with self.lock:
+            if (self.failed is None and self.buf.outstanding() > 0
+                    and now - self.lastHeard > MAX_TRIES * config.RTO_INIT):
+                self.failed = "no reply from receiver after %d tries" % MAX_TRIES
+                gaveUp = True
+        if gaveUp:
+            self.buf.close()
+            return
         if self.protocol == "gbn":
             with self.lock:
                 expired = self.gbnDeadline is not None and now >= self.gbnDeadline
@@ -172,7 +188,8 @@ class Sender:
 
             if datagram is not None and RDTSegment.validate(datagram) is None:
                 seg = RDTSegment.unpack(datagram)
-                if seg.isAck and not seg.isFin:
+                # FIN|ACK is acked like any other segment, the FIN sits in the buffer too
+                if seg.isAck:
                     self._onAck(seg)
 
             self._checkTimers()
@@ -261,7 +278,36 @@ class Sender:
         has been acknowledged. Return False if the connection could not be
         closed. Must return within a bounded time in either case.
         """
-        raise NotImplementedError
+        # Wait for every data segment to be acked. If the receiver dies the
+        # network thread sets self.failed and closes the buffer, which wakes us.
+        with self.buf.cv:
+            self.buf.cv.wait_for(lambda: self.buf.next == self.buf.base or self.buf.closed)
+        if self.failed or self.buf.closed:
+            return False
+
+        # The FIN takes the next index, so it goes through the same buffer and
+        # timer as data and gets retransmitted for free if it's lost.
+        # force=True since the receiver might be advertising a window of 0.
+        finIdx = self.nextIdx
+        fin = RDTSegment(seqNum=segment.mask(finIdx), flags=segment.FLAG_FIN)
+        self.buf.putNext(fin, force=True)
+        self.nextIdx += 1
+        with self.lock:
+            now = time.monotonic()
+            self.sentUpTo = finIdx + 1
+            self.lastHeard = now
+            self._transmit(fin)
+            if self.protocol == "gbn":
+                self.gbnDeadline = now + config.RTO_INIT
+            else:
+                fin.deadline = now + config.RTO_INIT
+
+        # Done once the FIN|ACK slides base past the FIN, or we gave up
+        with self.buf.cv:
+            self.buf.cv.wait_for(lambda: self.buf.base > finIdx or self.buf.closed)
+        if self.failed:
+            return False
+        return self.buf.base > finIdx
 
 
 # ============================================================================
