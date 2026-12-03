@@ -163,7 +163,7 @@ def inWindow(x, base, n):
     space. Comparing sequence numbers with < instead gives the right answer
     only while the space is large enough never to wrap.
     """
-    raise NotImplementedError
+    return ((x-base) % (2**config.SEQ_BITS)) <= n
 
 
 def windowLimit(protocol):
@@ -173,7 +173,18 @@ def windowLimit(protocol):
     and the other needs half of it. Work out which, and why, before you write
     this: the reason is a question you will be asked.
     """
-    raise NotImplementedError
+
+
+    if(protocol == "sr"):
+        # Because we need to reserve half our window for the packets we are waiting for a lost ack and
+        # half for packets which we have sent but have not recieved anything for we need to limit the window
+        # to half the total number of segments or else we may end up confusing and old packet
+        # ack for a new packet ack leading to data loss and corruption
+        return (2 ** (config.SEQ_BITS-1))
+    else:
+        # If we have 2^k or more values in a window we risk sending a sequence number before it has
+        # been acknowledged thus leading to lost and/or corrupted data.
+        return (2 ** config.SEQ_BITS)-1
 
 
 # --- GIVEN WINDOW CHECK - do not modify ---
@@ -406,10 +417,9 @@ class RdtBuffer:
             segment = self.slots[self.base % self.size]
             if(segment == None):
                 return False
-            
             segment.acked = True
             segment.deadline = None
-            self.base+=1    
+            self.base+=1
             self.cv.notify_all()
 
         return True

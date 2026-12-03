@@ -117,7 +117,14 @@ class Sender:
         if self.protocol == "gbn":
             org_base = self.buf.base
             for i in range(org_base, idx+1):
-                self.buf.markAcked(i)         # cumulative: base slides past idx
+                self.buf.markAcked(i) 
+                # Updated markAcked for when I include SR functionality. Commented out
+                # right now to avoid breaking Go Back And
+                # if(self.buf.markAcked(i)):         # cumulative: base slides past idx
+                #     with self.buf.cv:
+                #         # Updating the base based on go back and.
+                #         self.buf.base+=1    
+                #         self.buf.cv.notify_all()
             with self.lock:
                 # Restart the single timer for whatever is still outstanding.
                 if self.buf.outstanding() == 0:
