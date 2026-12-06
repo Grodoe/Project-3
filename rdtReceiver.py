@@ -1,4 +1,5 @@
 # Name: <your full name> (<your student number>), <partner> (<their number>)
+# Name: Fraser Kent (301476753)
 """The receiving half of the protocol: Go-Back-N and Selective Repeat.
 
 Go-Back-N keeps a receive window of one and buffers nothing. Selective Repeat
@@ -98,7 +99,10 @@ class Receiver:
         if seg.isFin:
             self.buf.close()
             return None
-        segment.traceDeliver(seg.seqNum, seg.length)
+        with self.buf.cv:
+            index = self.buf.base-1
+            segment.traceDeliver(index, seg.length)
+            # segment.traceDeliver(seg.seqNum, seg.length)
         return seg.payload
 
     def sendAck(self, index):
