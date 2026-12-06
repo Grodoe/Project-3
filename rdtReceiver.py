@@ -1,4 +1,5 @@
 # Name: <your full name> (<your student number>), <partner> (<their number>)
+# Name: Fraser Kent (301476753), Gordon Cheuk (301543060)
 """The receiving half of the protocol: Go-Back-N and Selective Repeat.
 
 Go-Back-N keeps a receive window of one and buffers nothing. Selective Repeat
@@ -59,7 +60,7 @@ class Receiver:
         self.channelAddr=channelAddr
         self.protocol=protocol
         self.buf = RdtBuffer(config.RCV_BUF)
-        self.win = config.WINDOW
+        self.win = segment.checkWindow(self.protocol)
         self.thread = None
         self.finIdx = None      # index the FIN took, None until it arrives
         self.lastFin = None     # when we last answered a FIN, for the linger
@@ -98,7 +99,10 @@ class Receiver:
         if seg.isFin:
             self.buf.close()
             return None
-        segment.traceDeliver(seg.seqNum, seg.length)
+        with self.buf.cv:
+            index = self.buf.base-1
+            segment.traceDeliver(index, seg.length)
+            # segment.traceDeliver(seg.seqNum, seg.length)
         return seg.payload
 
     def sendAck(self, index):
@@ -141,12 +145,23 @@ class Receiver:
                 self.handleFin(seg)
                 continue
 
-            expected =  self.buf.firstEmpty()
-            if seg.seqNum == segment.mask(expected) and r_win > 0:
-                self.buf.putSeqNum(seg,expected)
-                self.sendAck(expected)
-            elif expected > 0:
-                self.sendAck(expected - 1)
+            if(self.protocol == "gbn"):
+                expected =  self.buf.firstEmpty()
+                if seg.seqNum == segment.mask(expected) and r_win > 0:
+                    self.buf.putSeqNum(seg,expected)
+                    self.sendAck(expected)
+                elif expected > 0:
+                    self.sendAck(expected - 1)
+            elif(self.protocol == "sr"):
+                if(segment.inWindow(seg.seqNum, self.buf.firstEmpty(), self.win)):
+                    # orgBase = self.buf.firstEmpty()
+                    offset = (seg.seqNum - segment.mask(self.buf.firstEmpty())) % segment.space()
+                    index = self.buf.firstEmpty() + offset
+                    self.buf.putSeqNum(seg, index)
+                    self.sendAck(seg.seqNum)
+                elif(segment.inWindow(seg.seqNum, self.buf.firstEmpty()-self.win, self.win)):
+                    self.sendAck(seg.seqNum)
+                    segment.traceDrop(seg.seqNum, 'dup') 
 
     
 
