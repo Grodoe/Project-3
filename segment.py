@@ -163,7 +163,7 @@ def inWindow(x, base, n):
     space. Comparing sequence numbers with < instead gives the right answer
     only while the space is large enough never to wrap.
     """
-    return ((x-base) % (2**config.SEQ_BITS)) <= n
+    return ((x-base) % (2**config.SEQ_BITS)) < n
 
 
 def windowLimit(protocol):
@@ -335,7 +335,7 @@ class RdtBuffer:
         """
         with self.cv:
             has_segment = self.cv.wait_for(
-                lambda: self.base < self.next or self.closed, timeout)
+                lambda: self.slots[self.base % self.size] is not None or self.closed)
             if not has_segment or self.closed:
                 return None
             # if we get here, we have a segment to return
@@ -414,13 +414,13 @@ class RdtBuffer:
         with self.cv:
             if(index < self.base or index >= self.next):
                 return False
-            segment = self.slots[self.base % self.size]
+            segment = self.slots[index % self.size]
             if(segment == None):
                 return False
             segment.acked = True
             segment.deadline = None
-            self.base+=1
-            self.cv.notify_all()
+            # self.base+=1
+            # self.cv.notify_all()
 
         return True
 

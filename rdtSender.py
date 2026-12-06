@@ -71,17 +71,19 @@ class Sender:
         self.socket = sock
         self.channelAddr = channelAddr
         self.protocol = protocol
-        # The buffer guards slots/base/next with its own Condition (buf.cv).
-        self.buf = RdtBuffer(config.WINDOW)
+        
 
         # self.lock guards everything below, which both threads touch:
         # rcvWin, gbnDeadline, sentUpTo, lastHeard, failed.
         self.lock = threading.Lock()
-        self.rcvWin = config.WINDOW   # last window the receiver advertised
+        self.rcvWin = segment.checkWindow(self.protocol)   # last window the receiver advertised
         self.gbnDeadline = None       # GBN's single timer (oldest unacked)
         self.sentUpTo = 0             # one past the highest index transmitted
         self.lastHeard = time.monotonic()
         self.failed = None            # reason string once the transfer fails
+
+        # The buffer guards slots/base/next with its own Condition (buf.cv).
+        self.buf = RdtBuffer(self.rcvWin)
 
         # Only the application thread touches nextIdx, so it needs no lock.
         self.nextIdx = 0
@@ -121,14 +123,16 @@ class Sender:
         if self.protocol == "gbn":
             org_base = self.buf.base
             for i in range(org_base, idx+1):
-                self.buf.markAcked(i) 
+                # self.buf.markAcked(i) 
                 # Updated markAcked for when I include SR functionality. Commented out
                 # right now to avoid breaking Go Back And
-                # if(self.buf.markAcked(i)):         # cumulative: base slides past idx
-                #     with self.buf.cv:
-                #         # Updating the base based on go back and.
-                #         self.buf.base+=1    
-                #         self.buf.cv.notify_all()
+                if(self.buf.markAcked(i)):         # cumulative: base slides past idx
+                    with self.buf.cv:
+                        # Updating the base based on go back and.
+                        self.buf.base+=1    
+                        self.buf.cv.notify_all()
+                else:
+                    break
             with self.lock:
                 # Restart the single timer for whatever is still outstanding.
                 if self.buf.outstanding() == 0:
@@ -136,7 +140,19 @@ class Sender:
                 else:
                     self.gbnDeadline = time.monotonic() + config.RTO_INIT
         else:
-            self.buf.markAcked(idx)
+            if(self.buf.markAcked(idx)):
+                moveWindow = self.buf.base-1
+                # Finding the longest string of acked segments from base to next
+                for i in range(self.buf.base, self.buf.next):
+                    seg = self.buf.get(i)
+                    if(seg == None or (not seg.acked)):
+                        break
+                    moveWindow = i
+                if(moveWindow != self.buf.base-1):
+                    with self.buf.cv:
+                        self.buf.base = moveWindow+1
+                        self.buf.cv.notify_all()
+
 
     def _checkTimers(self):
         now = time.monotonic()
