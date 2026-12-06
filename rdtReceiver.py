@@ -1,5 +1,5 @@
 # Name: <your full name> (<your student number>), <partner> (<their number>)
-# Name: Fraser Kent (301476753), Gordon Cheuk (301543060)
+# Name: Fraser Kent (301476753), Gordon Cheuk (301543060), Vincent Suen (301597260)
 """The receiving half of the protocol: Go-Back-N and Selective Repeat.
 
 Go-Back-N keeps a receive window of one and buffers nothing. Selective Repeat
