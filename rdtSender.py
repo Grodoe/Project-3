@@ -202,6 +202,15 @@ class Sender:
                 datagram = None
             except OSError:
                 return                      # socket closed by main()
+            if(datagram is None):
+                self._checkTimers()
+                continue
+
+            # Checksum failed. Tracing for corruption
+            if(RDTSegment.validate(datagram) == "checksum"):
+                segment.traceCorrupt(RDTSegment.unpack(datagram).seqNum)
+                self._checkTimers()
+                continue
 
             if datagram is not None and RDTSegment.validate(datagram) is None:
                 seg = RDTSegment.unpack(datagram)

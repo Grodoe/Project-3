@@ -128,6 +128,10 @@ class Receiver:
             except OSError:
                 break
 
+            if RDTSegment.validate(datagram) == "checksum":
+                segment.traceCorrupt(RDTSegment.unpack(datagram).seqNum)
+                continue
+
             if RDTSegment.validate(datagram) is not None:
                 continue
 
