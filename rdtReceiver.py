@@ -128,6 +128,10 @@ class Receiver:
             except OSError:
                 break
 
+            if RDTSegment.validate(datagram) == "checksum":
+                segment.traceCorrupt(RDTSegment.unpack(datagram).seqNum)
+                continue
+
             if RDTSegment.validate(datagram) is not None:
                 continue
 
@@ -157,8 +161,8 @@ class Receiver:
                     # orgBase = self.buf.firstEmpty()
                     offset = (seg.seqNum - segment.mask(self.buf.firstEmpty())) % segment.space()
                     index = self.buf.firstEmpty() + offset
-                    self.buf.putSeqNum(seg, index)
-                    self.sendAck(seg.seqNum)
+                    if(self.buf.putSeqNum(seg, index)):
+                        self.sendAck(seg.seqNum)
                 elif(segment.inWindow(seg.seqNum, self.buf.firstEmpty()-self.win, self.win)):
                     self.sendAck(seg.seqNum)
                     segment.traceDrop(seg.seqNum, 'dup') 
